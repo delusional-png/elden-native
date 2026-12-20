@@ -196,6 +196,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         root.setOnApplyWindowInsetsListener((v, in) -> { insetOverlay(in); return in; });   // again whenever the insets change (a turn, a fold)
         setContentView(root);
         clean(Prefs.clean(this));   // the saved clean picture applies to the controls and the panel strip too, not only to the overlay/log settings
+        applyDisplayRefresh();
         immersive();
         TextInput.screen(this);
         CtrlScreen.screen(this);   // the controller applet's join screen shows on this screen (again, when the game was waiting on it as the screen was recreated)
@@ -296,17 +297,26 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (handle != null) handle.setVisibility(!clean && controlsVisible ? View.VISIBLE : View.GONE);
     }
 
+    /** Whether Prime CPU cores should stay parked (Eco Mode or <= 30 fps cap). */
+    boolean wantsPrimeParked(String id) {
+        if (Prefs.ecoMode(this, id)) return true;
+        int cap = Prefs.limited(id) || Prefs.paced(id) ? Prefs.paceCap(this, id) : Prefs.fpsCap(this, id);
+        return cap > 0 && cap <= 30;
+    }
     /** Thread placement (Native.pinThreads): every 5 s, for threads the game and the replay start later; stops when the phone reports no clocks */
     private final Runnable pinRun = this::pinTick;
     private void pinTick() {
+        if (wantsPrimeParked(titleId())) return;
         if (Native.pinThreads() < 0) return;
         ui.postDelayed(pinRun, 5000);
     }
     /** At the start and when a recreated screen attaches to the running game (attach: the old screen's loops were stopped); one loop, never two */
     private void pinStart() {
         ui.removeCallbacks(pinRun);
-        if (Prefs.pinThreads(this, titleId())) ui.postDelayed(pinRun, 2000);
+        if (Prefs.pinThreads(this, titleId()) && !wantsPrimeParked(titleId())) ui.postDelayed(pinRun, 2000);
     }
+    /** Re-evaluate Prime-core pinning after live Eco Mode or FPS cap changes from the in-game panel. */
+    void refreshPinThreads() { pinStart(); }
 
     /**
      * The skipped-work notice (SkipNotice): every 5 s from 30 s after the start, ask the host whether the replay skipped a large share of the game's draws for causes of the
@@ -576,6 +586,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (prof != null) env.addAll(prof.optionsEnv(optEnv -> Prefs.gameOption(this, id, optEnv)));
         Lsfg.env(this, env);   // frame generation: the user's Lossless.dll and the settings
         GameUpscaler.env(this, id, env);   // the Upscaler (Game settings, the in-game panel): the game's own upscaler and the present's scaling
+        int sharpPct = Prefs.PRESENT_SHARP_PCT[Prefs.presentSharp(this, id)];
+        if (sharpPct > 0) env.add("DM_VK_PRESENT_SHARP=" + sharpPct);   // standalone post-present RCAS sharpening (live in-game)
         if (Prefs.drsGame(id)) { int[] drs = Prefs.DRS[Prefs.drs(this, id)]; env.add("DM_DRS=" + drs[0] + "," + drs[1]); }   // dynamic resolution range (Prefs.DRS)
         int cap = Prefs.fpsCap(this, id);   // the game's own frame rate cap (its in-game panel, its Game settings), else the main screen's (unset: the profile's fps_target)
         if (Prefs.paced(id)) {   // speed follows the measured rate: presents on the host's own tick at the display's refresh rate, no interval locking, and a frame limit (Prefs.PACE_CAPS)
@@ -596,6 +608,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Prefs.instancedDraws(this, id)) env.add("DM_VK_INSTANCE=1");   // Game settings › Instanced draws
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
         if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");   // Game settings › Keep GPU clock up (off: the ADPF reports keep the span only for the ADPF floor)
+        if (Prefs.ecoMode(this, id)) env.add("DM_VK_ECO_MODE=1");          // Game settings › Eco Power Mode (live in-game)
         if (!Prefs.layerBuild(this, id)) env.add("DM_VK_LAYER=0");   // Game settings › Shaders while playing off: no run-time shader layer (the game then needs a library, as before)
         if (Prefs.skipLayersGame(id) && Prefs.skipLayers(this, id)) env.add("DM_VK_SKIP_FS=" + Prefs.skipLayersKeys(id));   // Game settings › Speedhack: Turn off hidden layers
         if (Prefs.fp16(this, id)) { env.add("TU_DEBUG=fp16"); env.add("FD_MESA_DEBUG=fp16"); }   // Game settings › Fast FP16 shader math
@@ -1297,6 +1310,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     // ---- The host's side of the Activity: input devices, audio focus and route, motion, lifecycle ----
     private void hostSetup() {
+        applyDisplayRefresh();
         if (lsfgFollow == null) lsfgFollow = Lsfg.follow(this, ui);   // the screen's refresh set higher or lower while the game runs: frame generation's choices follow
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(this, ui);
@@ -1430,6 +1444,74 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         return GameOrientation.fixedLandscape(b.width(), b.height(), getResources().getDisplayMetrics().density, Prefs.rotationAuto(this, titleId()));
     }
 
+    private String lastRefreshNote = "";
+
+    /** Compute the effective output frame rate (base cap + active frame generation) and explicitly select
+     *  an exact 60 Hz display mode for 60 Hz divisors (20/30/60 fps) or an explicit high-refresh mode (120 Hz
+     *  or max supported) for 40/45/>60 fps instead of clearing modeId=0 and leaving selection to Android. */
+    void applyDisplayRefresh() {
+        String id = titleId();
+        boolean limited = Prefs.limited(id) || Prefs.paced(id);
+        int cap = limited ? Prefs.paceCap(this, id) : Prefs.fpsCap(this, id);
+        int baseFps = cap > 0 ? cap : 60;
+        boolean fgOn = Lsfg.on(this);
+        int outFps = baseFps;
+        if (fgOn) {
+            int tgt = Lsfg.target(this);
+            outFps = tgt > 0 ? tgt : baseFps * Math.max(2, Lsfg.multiplier(this));
+        }
+        boolean want60 = outFps > 0 && outFps <= 60 && (60 % outFps) == 0;
+
+        android.view.Display d = getDisplay();
+        android.view.Display.Mode cur = d != null ? d.getMode() : null;
+        int curModeId = cur != null ? cur.getModeId() : 0;
+        float actualHz = cur != null ? cur.getRefreshRate() : 0f;
+        int modeId = 0;
+        float wantHz = want60 ? 60f : 120f;
+        if (d != null) {
+            android.view.Display.Mode best = null;
+            float bestScore = Float.MAX_VALUE;
+            float maxHz = 0f;
+            android.view.Display.Mode maxMode = null;
+            for (android.view.Display.Mode m : d.getSupportedModes()) {
+                if (cur != null && (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight())) continue;
+                float hz = m.getRefreshRate();
+                if (hz > maxHz) { maxHz = hz; maxMode = m; }
+                if (want60) {
+                    if (hz >= 59.0f && hz <= 61.0f) {
+                        float sc = Math.abs(hz - 60.0f);
+                        if (sc < bestScore) { bestScore = sc; best = m; }
+                    }
+                } else {
+                    // Prefer 120 Hz when outFps <= 120 (divides 40, 60, and 120 cleanly); otherwise highest refresh available
+                    if (outFps <= 120 && hz >= 118.0f && hz <= 124.0f) {
+                        float sc = Math.abs(hz - 120.0f);
+                        if (sc < bestScore) { bestScore = sc; best = m; }
+                    }
+                }
+            }
+            if (best == null && !want60 && maxMode != null) best = maxMode;
+            if (best != null) {
+                modeId = best.getModeId();
+                wantHz = best.getRefreshRate();
+            }
+        }
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        boolean changed = lp.preferredRefreshRate != wantHz || lp.preferredDisplayModeId != modeId;
+        if (changed) {
+            lp.preferredRefreshRate = wantHz;
+            lp.preferredDisplayModeId = modeId;
+            getWindow().setAttributes(lp);
+        }
+        String note = String.format(java.util.Locale.US,
+            "display refresh: target %d fps (cap %d, fg %s) -> requested %.2f Hz (mode %d), actual %.2f Hz (mode %d)",
+            outFps, cap, fgOn ? "on" : "off", wantHz, modeId, actualHz, curModeId);
+        if (changed || !note.equals(lastRefreshNote)) {
+            lastRefreshNote = note;
+            Native.note(note);
+        }
+    }
+
     /** Full screen: the status and navigation bars (and the swipe handle) are hidden, a swipe from the edge shows them for a moment; the picture also runs under a display cutout */
     private void immersive() {
         getWindow().getAttributes().layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -1442,8 +1524,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
-        else combo.reset();   // a dialog or the background: the combination's keys may come up elsewhere
+        if (hasFocus) {
+            immersive();   // the bars come back after a dialog, the keyboard or the notification shade
+            applyDisplayRefresh();   // re-assert 60 Hz / 120 Hz mode after Side Panel, dialogs, or shade dismissal
+        } else combo.reset();   // a dialog or the background: the combination's keys may come up elsewhere
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
         // and the host (Native.axes) as it arrives; the game reads it at its next input read. Button presses (key events) were never batched. Asked of the window's root

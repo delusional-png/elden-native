@@ -1,0 +1,92 @@
+name: Build Elden Native APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore persistent Android debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            echo "ERROR: ANDROID_DEBUG_KEYSTORE_B64 secret is empty or missing" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          test -s "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install fonttools
+        run: pip install fonttools
+
+      - name: Install Android SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1"
+
+      - name: Extract native stage and Turnip drivers from v0.29 release APK
+        run: |
+          curl -fsSL "https://github.com/0xm3trix/elden-native/releases/download/v0.29/Elden-Native.apk" -o /tmp/v029.apk
+          mkdir -p /tmp/native-stage/lib /tmp/native-stage/python /tmp/turnip-assets/drivers
+          unzip -j -o /tmp/v029.apk \
+            "lib/arm64-v8a/libpython3.14.so" \
+            "lib/arm64-v8a/libnxpack.so" \
+            "lib/arm64-v8a/libzbicdec.so" \
+            "lib/arm64-v8a/libcra.so" \
+            "lib/arm64-v8a/libdmsh_xlate.so" \
+            "lib/arm64-v8a/libSPIRV-Tools-shared.so" \
+            "lib/arm64-v8a/liber_dcx.so" \
+            "lib/arm64-v8a/libVkLayer_malibridge_compat.so" \
+            -d /tmp/native-stage/lib/
+          unzip -p /tmp/v029.apk "assets/pack/python.zip" > /tmp/python.zip
+          unzip -q -o /tmp/python.zip -d /tmp/native-stage/python/
+          rm -f /tmp/python.zip
+          unzip -j -o /tmp/v029.apk "assets/drivers/*.zip" -d /tmp/turnip-assets/drivers/
+          python3 runtime/dm/gfx/tools/xlate_tree.py --check-lib /tmp/native-stage/lib/libdmsh_xlate.so
+
+      - name: Build APK
+        working-directory: runtime/android/app
+        run: |
+          chmod +x ./gradlew
+          ./gradlew apk \
+            -PnxGames=0400F5802371E000 \
+            -PnxPlay=true \
+            -PnxPackStage=/tmp/native-stage \
+            -PnxTurnipAssets=/tmp/turnip-assets \
+            -PnxVersion=0.29-pr1819 \
+            -PnxVersionCode=12 \
+            --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Elden-Native-v0.29-pr1819
+          path: runtime/android/app/out/nxnative-android-play.apk
+          if-no-files-found: error

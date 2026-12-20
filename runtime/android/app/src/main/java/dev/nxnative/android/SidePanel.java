@@ -787,6 +787,7 @@ final class SidePanel extends FrameLayout {
                 int v = Prefs.PACE_CAPS[id - 3000];
                 Prefs.fpsCap(act, game(), v);
                 Native.fpsLimitSet(v > 0 ? v : Prefs.paced(game()) ? 60 : 0);   // 60 fps: a paced game's fastest rate; for another, no limit (the game's own interval)
+                if (act instanceof GameActivity) ((GameActivity) act).applyDisplayRefresh();
                 refresh();
             });
         } else {
@@ -803,6 +804,7 @@ final class SidePanel extends FrameLayout {
                 int v = Prefs.FPS_CAPS[id - 2000];
                 Prefs.fpsCap(act, game(), v);   // the running game's own cap from now on (the main screen's stays the default of the others)
                 Native.fpsCapSet(v);
+                if (act instanceof GameActivity) ((GameActivity) act).applyDisplayRefresh();
                 refresh();
             });
         }
@@ -823,6 +825,16 @@ final class SidePanel extends FrameLayout {
             box.addView(hold);
         }
         fpsNow = note("");
+        android.widget.CheckBox eco = new android.widget.CheckBox(act);
+        eco.setText("Eco Power Mode");
+        eco.setChecked(Prefs.ecoMode(act, game()));
+        eco.setOnCheckedChangeListener((b, on) -> {
+            Prefs.ecoMode(act, game(), on);
+            pushLiveEnv("DM_VK_ECO_MODE", on ? "1" : "0");
+            if (act instanceof GameActivity) ((GameActivity) act).refreshPinThreads();
+        });
+        box.addView(eco);
+        note("Adaptive GPU DCVS, Prime CPU parking, boolean OQ & 4x aniso (live in-game).");
         boolean simple = Prefs.simpleRes(act, game());   // a game with Resolution presets, tester rows off: no Upscaler or Dynamic resolution here (Settings › Help › Tester settings)
         if (!simple && (Prefs.dlssGame(game()) || GameUpscaler.shown(act, game()))) {   // right under the frame rate cap: the Upscaler (the game's own upscaler and the window's scaling to the screen), for games whose network it replaces; for a game on the DLSS stand-in (no network to replace), the stand-in's modes with Motion clarity / sharpness
             GameUpscaler.rows(act, game(), box);
@@ -847,10 +859,11 @@ final class SidePanel extends FrameLayout {
             options.setOrientation(LinearLayout.VERTICAL);
             Runnable render = () -> {
                 options.removeAllViews();
-                lsfgNow = Lsfg.rows(act, options, "", () -> { Lsfg.push(act); refresh(); });
+                lsfgNow = Lsfg.rows(act, options, "", () -> { Lsfg.push(act); if (act instanceof GameActivity) ((GameActivity) act).applyDisplayRefresh(); refresh(); });
             };
             RadioGroup engines = Lsfg.engines(act, () -> {
                 Lsfg.push(act);
+                if (act instanceof GameActivity) ((GameActivity) act).applyDisplayRefresh();
                 render.run();
                 refresh();
             });
@@ -923,6 +936,10 @@ final class SidePanel extends FrameLayout {
     /** Display: Resolution (a render_cfg game: Resolution alone), the picture (Fit / Stretch, size, position) and the overlay's items */
     private void display() {
         resolutionRow();
+
+        TextView sharpHead = head("Screen sharpening");
+        box.addView(StepSlider.view(act, "Screen sharpening", Prefs.PRESENT_SHARP_NAMES, Prefs.presentSharp(act, game()), "Off", "Sharpest", sharpHead::setText,
+                i -> { Prefs.presentSharp(act, game(), i); pushLiveEnv("DM_VK_PRESENT_SHARP", String.valueOf(Prefs.PRESENT_SHARP_PCT[i])); }));
 
         picture();
 
