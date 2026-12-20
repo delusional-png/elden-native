@@ -11,7 +11,7 @@ import java.nio.file.Files;
  */
 final class CpuCores {
     static final double LITTLE = 0.75;
-    static final int MAX_WORKERS = 4;   // more workers each hold a copy of the profile's tables (memory) for little more speed
+    static final int MAX_WORKERS = 6;   // more workers each hold a copy of the profile's tables (memory) for little more speed
 
     private CpuCores() {}
 

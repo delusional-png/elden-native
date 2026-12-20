@@ -80,13 +80,13 @@ jobs:
             -PnxPlay=true \
             -PnxPackStage=/tmp/native-stage \
             -PnxTurnipAssets=/tmp/turnip-assets \
-            -PnxVersion=0.29-pr1819 \
-            -PnxVersionCode=12 \
+            -PnxVersion=0.29-pr1819-a750 \
+            -PnxVersionCode=13 \
             --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Elden-Native-v0.29-pr1819
+          name: Elden-Native-v0.29-pr1819-a750
           path: runtime/android/app/out/nxnative-android-play.apk
           if-no-files-found: error
