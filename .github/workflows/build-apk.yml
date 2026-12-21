@@ -51,11 +51,11 @@ jobs:
             "ndk;28.2.13676358" \
             "cmake;3.22.1"
 
-      - name: Extract native stage and Turnip drivers from v0.29 release APK
+      - name: Extract native stage and Turnip drivers from v0.30 release APK
         run: |
-          curl -fsSL "https://github.com/0xm3trix/elden-native/releases/download/v0.29/Elden-Native.apk" -o /tmp/v029.apk
+          curl -fsSL "https://github.com/0xm3trix/elden-native/releases/download/v0.30/Elden-Native.apk" -o /tmp/v030.apk
           mkdir -p /tmp/native-stage/lib /tmp/native-stage/python /tmp/turnip-assets/drivers
-          unzip -j -o /tmp/v029.apk \
+          unzip -j -o /tmp/v030.apk \
             "lib/arm64-v8a/libpython3.14.so" \
             "lib/arm64-v8a/libnxpack.so" \
             "lib/arm64-v8a/libzbicdec.so" \
@@ -65,10 +65,10 @@ jobs:
             "lib/arm64-v8a/liber_dcx.so" \
             "lib/arm64-v8a/libVkLayer_malibridge_compat.so" \
             -d /tmp/native-stage/lib/
-          unzip -p /tmp/v029.apk "assets/pack/python.zip" > /tmp/python.zip
+          unzip -p /tmp/v030.apk "assets/pack/python.zip" > /tmp/python.zip
           unzip -q -o /tmp/python.zip -d /tmp/native-stage/python/
           rm -f /tmp/python.zip
-          unzip -j -o /tmp/v029.apk "assets/drivers/*.zip" -d /tmp/turnip-assets/drivers/
+          unzip -j -o /tmp/v030.apk "assets/drivers/*.zip" -d /tmp/turnip-assets/drivers/
           python3 runtime/dm/gfx/tools/xlate_tree.py --check-lib /tmp/native-stage/lib/libdmsh_xlate.so
 
       - name: Build APK
@@ -76,17 +76,17 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew apk \
-            -PnxGames=0400F5802371E000 \
+            -PnxGames=0400F5802371E000,0400C76024710000 \
             -PnxPlay=true \
             -PnxPackStage=/tmp/native-stage \
             -PnxTurnipAssets=/tmp/turnip-assets \
-            -PnxVersion=0.29-pr1819-a750 \
-            -PnxVersionCode=13 \
+            -PnxVersion=0.30-pr1819-a750-pragmata \
+            -PnxVersionCode=14 \
             --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Elden-Native-v0.29-pr1819-a750
+          name: Elden-Native-v0.30-pr1819-pragmata
           path: runtime/android/app/out/nxnative-android-play.apk
           if-no-files-found: error

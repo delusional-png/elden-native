@@ -1095,7 +1095,7 @@ public final class MainActivity extends Activity {
         games.addAll(Game.load(this));
         if (gameBox == null) return;
         updateAccessCard();
-        boolean title = !Ondevice.showing()
+        boolean title = Profile.all().size() <= 1 && !Ondevice.showing()
                 && (games.isEmpty() || games.size() == 1 && EldenResolution.supports(games.get(0).titleId));
         addFab.setVisibility(!title && canAddGame() ? View.VISIBLE : View.GONE);
         libraryHeader.setVisibility(title ? View.GONE : View.VISIBLE);
